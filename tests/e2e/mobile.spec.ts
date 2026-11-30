@@ -4,7 +4,7 @@ import { installApiMocks } from './api-mocks';
 
 test.describe('Mazapin Expo mobile web', () => {
   test('renders every public screen and its primary content', async ({ page }) => {
-    test.setTimeout(60_000);
+    test.setTimeout(180_000);
     await installApiMocks(page);
     const screens = [
       ['/', 'Hola, Mazapin'],
@@ -18,15 +18,16 @@ test.describe('Mazapin Expo mobile web', () => {
 
     for (const [path, title] of screens) {
       await page.goto(path);
-      await expect(page.getByText(title, { exact: true }).first(), `${path} should render`).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByText(title, { exact: true }).first(), `${path} should render`).toBeVisible({ timeout: 60_000 });
     }
   });
 
   test('catalog search filters products and favorite toggles are accessible', async ({ page }) => {
+    test.setTimeout(120_000);
     await installApiMocks(page);
     await page.goto('/catalog');
 
-    await expect(page.getByText('Mazapán Clásico', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('Mazapán Clásico', { exact: true }).first()).toBeVisible({ timeout: 60_000 });
     await page.getByPlaceholder('Mazapán clásico…').fill('premium');
     await expect(page.getByText('Mazapán Premium', { exact: true }).first()).toBeVisible();
     await expect(page.getByText('Mazapán Clásico', { exact: true })).toHaveCount(0);

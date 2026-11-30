@@ -94,8 +94,8 @@ test.describe('Wearable WebSocket delivery', () => {
       expect((await authenticated).deviceId).toBe(deviceId);
 
       const [otherDevices] = await connection.execute(
-        'SELECT COUNT(*) AS total FROM wearable_devices WHERE revoked_at IS NULL AND device_id <> ?',
-        [deviceId],
+        'SELECT COUNT(*) AS total FROM wearable_devices WHERE user_id = ? AND revoked_at IS NULL AND device_id <> ?',
+        [session.user.id, deviceId],
       );
       expect(Number((otherDevices as Array<{ total: number }>)[0]?.total || 0)).toBe(0);
 
