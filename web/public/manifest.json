@@ -1,0 +1,30 @@
+{
+  "short_name": "Mazapin",
+  "name": "Mazapin Smart TV Store",
+  "description": "PWA para Smart TV con catálogo, dashboard y ecosistema sincronizado.",
+  "icons": [
+    {
+      "src": "favicon.ico",
+      "sizes": "64x64 32x32 24x24 16x16",
+      "type": "image/x-icon"
+    },
+    {
+      "src": "logo192.png",
+      "type": "image/png",
+      "sizes": "192x192",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "logo512.png",
+      "type": "image/png",
+      "sizes": "512x512",
+      "purpose": "any maskable"
+    }
+  ],
+  "start_url": ".",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "theme_color": "#0a1d40",
+  "background_color": "#04060f",
+  "scope": "/"
+}

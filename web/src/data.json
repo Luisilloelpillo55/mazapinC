@@ -1,0 +1,48 @@
+{
+  "products": [
+    {
+      "id": "p1",
+      "title": "Mazapán Tradicional",
+      "description": "Mazapán clásico hecho con almendra, ideal para proveedores y ventas al público.",
+      "category": "Clásico",
+      "price": 12.50,
+      "vendorPrice": 9.20,
+      "stock": 120,
+      "badge": "Más vendido",
+      "image": "https://images.unsplash.com/photo-1517678032254-fa7be35a5d2c?auto=format&fit=crop&w=1200&q=80"
+    },
+    {
+      "id": "p2",
+      "title": "Mazapán de Chocolate",
+      "description": "Relleno de chocolate oscuro para mayor indulgencia y clientes fieles.",
+      "category": "Especial",
+      "price": 15.90,
+      "vendorPrice": 11.70,
+      "stock": 90,
+      "badge": "Edición especial",
+      "image": "https://images.unsplash.com/photo-1511689981-6500f673a0f7?auto=format&fit=crop&w=1200&q=80"
+    },
+    {
+      "id": "p3",
+      "title": "Mazapán de Coco",
+      "description": "Sabor fresco y tropical pensado para ventas al detalle y exhibición en vitrinas.",
+      "category": "Frutal",
+      "price": 14.20,
+      "vendorPrice": 10.40,
+      "stock": 70,
+      "badge": "Nuevo",
+      "image": "https://images.unsplash.com/photo-1587614382346-4ec4b4e281f8?auto=format&fit=crop&w=1200&q=80"
+    },
+    {
+      "id": "p4",
+      "title": "Mazapán Sin Azúcar",
+      "description": "Opción saludable para clientes con dieta especial o requerimientos médicos.",
+      "category": "Saludable",
+      "price": 16.80,
+      "vendorPrice": 12.80,
+      "stock": 50,
+      "badge": "Saludable",
+      "image": "https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=1200&q=80"
+    }
+  ]
+}

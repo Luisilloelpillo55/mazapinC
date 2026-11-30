@@ -3,6 +3,10 @@
 # dependencies
 node_modules/
 
+# test outputs
+/playwright-report/
+/test-results/
+
 # Expo
 .expo/
 dist/

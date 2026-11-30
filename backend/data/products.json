@@ -1,0 +1,26 @@
+[
+  {
+    "id": "p1",
+    "name": "Mazapín Clásico",
+    "category": "dulces",
+    "price": 12.5,
+    "description": "Mazapín tradicional hecho con receta artesanal.",
+    "image": "https://via.placeholder.com/400x300?text=Mazap%C3%ADn+Cl%C3%A1sico"
+  },
+  {
+    "id": "p2",
+    "name": "Mazapín Nuez",
+    "category": "premium",
+    "price": 18.9,
+    "description": "Mazapín con nueces y caramelo tostado.",
+    "image": "https://via.placeholder.com/400x300?text=Mazap%C3%ADn+Nuez"
+  },
+  {
+    "id": "p3",
+    "name": "Mazapín Extremo",
+    "category": "especial",
+    "price": 24.95,
+    "description": "Edición especial con cobertura oscura y especias.",
+    "image": "https://via.placeholder.com/400x300?text=Mazap%C3%ADn+Extremo"
+  }
+]

@@ -1,0 +1,214 @@
+name: Mazapin CI
+
+on:
+  push:
+    branches:
+      - '**'
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: mazapin-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Tests, API and web
+    runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: root
+          MARIADB_DATABASE: mazapin
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_USER: root
+      DB_PASSWORD: root
+      DB_NAME: mazapin
+      JWT_SECRET: mazapin-ci-only-secret-not-for-production
+      FRONTEND_URL: http://localhost:3000
+      WEB_SEARCH_ENABLED: 'false'
+      ELASTICSEARCH_ENABLED: 'false'
+      MAZAPIN_API_URL: http://127.0.0.1:4000/api
+      MAZAPIN_ADMIN_EMAIL: admin@mazapin.com
+      MAZAPIN_ADMIN_PASSWORD: admin123
+      MAZAPIN_CUSTOMER_EMAIL: cliente@mazapin.com
+      MAZAPIN_CUSTOMER_PASSWORD: cliente123
+      MAZAPIN_TEST_EMAIL: admin@mazapin.com
+      MAZAPIN_TEST_PASSWORD: admin123
+      EXPO_PUBLIC_API_URL: http://127.0.0.1:4000/api
+      REACT_APP_API_BASE_URL: http://127.0.0.1:4000/api
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install system database client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mariadb-client
+
+      - name: Install project dependencies
+        run: |
+          npm ci
+          npm ci --prefix web
+          npm ci --prefix backend/api-gateway
+          npm ci --prefix backend/users-service
+          npm ci --prefix backend/products-service
+          npm ci --prefix backend/wearable-service
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Initialize test database
+        run: mariadb --host=127.0.0.1 --port=3306 --user=root --password=root < backend/schema.sql
+
+      - name: Start microservices and verify readiness
+        run: |
+          node backend/users-service/src/index.js > "$RUNNER_TEMP/users-service.log" 2>&1 &
+          node backend/products-service/src/index.js > "$RUNNER_TEMP/products-service.log" 2>&1 &
+          node backend/wearable-service/src/index.js > "$RUNNER_TEMP/wearable-service.log" 2>&1 &
+          node backend/api-gateway/src/index.js > "$RUNNER_TEMP/api-gateway.log" 2>&1 &
+          ready=0
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:4000/api/status > /dev/null \
+              && curl --fail --silent http://127.0.0.1:4000/api/products > /dev/null \
+              && curl --fail --silent http://127.0.0.1:4000/api/wearable/status > /dev/null; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ready" -ne 1 ]; then
+            cat "$RUNNER_TEMP/users-service.log" "$RUNNER_TEMP/products-service.log" \
+              "$RUNNER_TEMP/wearable-service.log" "$RUNNER_TEMP/api-gateway.log"
+            exit 1
+          fi
+
+      - name: Run full validation gate
+        run: npm run test:gate
+
+      - name: Add Playwright results to job summary
+        if: always()
+        run: node scripts/write-playwright-summary.js
+
+      - name: Upload Playwright report and traces
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          if-no-files-found: warn
+          retention-days: 30
+
+  wearable-build:
+    name: Build Wear OS app
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android 36 SDK packages
+        run: sdkmanager 'platform-tools' 'platforms;android-36' 'build-tools;36.0.0'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build Wear OS debug APK
+        working-directory: wearable/MazapinWear
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon assembleDebug
+
+      - name: Upload Wear OS APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: mazapin-wear-debug
+          path: wearable/MazapinWear/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+  auto-merge:
+    name: Open or merge pull request
+    needs:
+      - quality
+      - wearable-build
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref != 'refs/heads/main')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create pull request after successful checks and enable auto-merge
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const base = 'main';
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            let pullRequest;
+
+            if (context.eventName === 'pull_request') {
+              pullRequest = context.payload.pull_request;
+            } else {
+              const head = context.ref.replace('refs/heads/', '');
+              const { data: openPullRequests } = await github.rest.pulls.list({
+                owner,
+                repo,
+                head: `${owner}:${head}`,
+                base,
+                state: 'open',
+              });
+              pullRequest = openPullRequests[0];
+              if (!pullRequest) {
+                const { data: created } = await github.rest.pulls.create({
+                  owner,
+                  repo,
+                  head,
+                  base,
+                  title: `Merge ${head} after successful CI`,
+                  body: 'Automated pull request. CI passed before opening; auto-merge waits for required branch checks.',
+                });
+                pullRequest = created;
+              }
+            }
+
+            await github.graphql(
+              `mutation($pullRequestId: ID!) {
+                enablePullRequestAutoMerge(input: {
+                  pullRequestId: $pullRequestId,
+                  mergeMethod: SQUASH
+                }) {
+                  pullRequest { number }
+                }
+              }`,
+              { pullRequestId: pullRequest.node_id },
+            );
+            core.notice(`Auto-merge enabled for PR #${pullRequest.number}.`);
