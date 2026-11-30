@@ -6,7 +6,7 @@ on:
       - '**'
   pull_request:
     branches:
-      - main
+      - master
   workflow_dispatch:
 
 permissions:
@@ -138,6 +138,8 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: ''
 
       - name: Install Android 36 SDK packages
         run: sdkmanager 'platform-tools' 'platforms;android-36' 'build-tools;36.0.0'
@@ -164,14 +166,17 @@ jobs:
     needs:
       - quality
       - wearable-build
-    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref != 'refs/heads/main')
+    if: >-
+      github.event_name == 'pull_request' ||
+      ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref != format('refs/heads/{0}', github.event.repository.default_branch))
     runs-on: ubuntu-latest
     steps:
       - name: Create pull request after successful checks and enable auto-merge
         uses: actions/github-script@v7
         with:
           script: |
-            const base = 'main';
+            const base = context.payload.repository?.default_branch || 'master';
             const owner = context.repo.owner;
             const repo = context.repo.repo;
             let pullRequest;
@@ -180,6 +185,10 @@ jobs:
               pullRequest = context.payload.pull_request;
             } else {
               const head = context.ref.replace('refs/heads/', '');
+              if (head === base) {
+                core.notice(`Checks passed on the default branch (${base}); no pull request is needed.`);
+                return;
+              }
               const { data: openPullRequests } = await github.rest.pulls.list({
                 owner,
                 repo,
