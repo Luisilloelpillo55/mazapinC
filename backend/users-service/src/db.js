@@ -317,84 +317,135 @@ async function deleteCartItem(id, userId) {
 }
 
 async function reserveCartItem(id, userId, userRole = 'customer') {
-  const item = await getCartItemById(id, userId, userRole);
-  if (!item) {
-    return null;
-  }
-  if (item.reserved) {
-    return item;
-  }
-  if (item.quantity > item.stock) {
-    throw new Error('No hay suficiente stock disponible para reservar esta cantidad');
-  }
-
-  await query(`UPDATE products SET stock = stock - ? WHERE id = ?`, [item.quantity, item.productId]);
-  await query(`UPDATE cart_items SET reserved = TRUE, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND user_id = ?`, [id, userId]);
-
-  const order = {
-    id: `ord-${Date.now()}`,
-    productId: item.productId,
-    title: item.title,
-    quantity: item.quantity,
-    amount: Number((Number(item.price) * item.quantity).toFixed(2)),
-    method: item.source || 'web',
-    orderType: userRole === 'vendor' ? 'wholesale' : 'retail',
-    userId,
-    date: new Date()
-  };
-  await insertOrder(order);
-  // emit stock update
+  const connection = await pool.getConnection();
+  let productId;
   try {
-    const [rows] = await pool.query(`SELECT stock FROM products WHERE id = ?`, [item.productId]);
-    const newStock = rows[0] ? rows[0].stock : null;
-    events.emit('stock_update', { productId: item.productId, stock: newStock });
-    const updatedItem = await getCartItemById(id, userId, userRole);
-    events.emit('cart_update', { userId, cartItem: updatedItem, action: 'reserve' });
-  } catch (e) { console.warn('Emit stock_update failed', e); }
+    await connection.beginTransaction();
+    const [rows] = await connection.query(
+      `SELECT c.id, c.product_id AS productId, c.quantity, c.reserved, c.source,
+              p.title,
+              CASE WHEN ? = 'vendor' THEN p.vendor_price ELSE p.price END AS price,
+              p.stock
+       FROM cart_items c
+       JOIN products p ON p.id = c.product_id
+       WHERE c.id = ? AND c.user_id = ?
+       FOR UPDATE`,
+      [userRole, id, userId]
+    );
+    const item = rows[0];
+    if (!item) {
+      await connection.rollback();
+      return null;
+    }
+    if (item.reserved) {
+      await connection.commit();
+      return getCartItemById(id, userId, userRole);
+    }
+    if (item.quantity > item.stock) {
+      throw new Error('No hay suficiente stock disponible para reservar esta cantidad');
+    }
 
-  return getCartItemById(id, userId, userRole);
+    productId = item.productId;
+    const orderId = `ord-${crypto.randomUUID()}`;
+    const now = new Date();
+    const [stockUpdate] = await connection.query(
+      'UPDATE products SET stock = stock - ? WHERE id = ? AND stock >= ?',
+      [item.quantity, item.productId, item.quantity]
+    );
+    if (stockUpdate.affectedRows !== 1) {
+      throw new Error('No hay suficiente stock disponible para reservar esta cantidad');
+    }
+    await connection.query(
+      `UPDATE cart_items
+       SET reserved = TRUE, reservation_order_id = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND user_id = ?`,
+      [orderId, id, userId]
+    );
+    await connection.query(
+      `INSERT INTO orders (id, product_id, title, quantity, amount, method, order_type, user_id, date)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        orderId,
+        item.productId,
+        item.title,
+        item.quantity,
+        Number((Number(item.price) * item.quantity).toFixed(2)),
+        item.source || 'web',
+        userRole === 'vendor' ? 'wholesale' : 'retail',
+        userId,
+        now,
+      ]
+    );
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+
+  const reservedItem = await getCartItemById(id, userId, userRole);
+  try {
+    const [rows] = await pool.query('SELECT stock FROM products WHERE id = ?', [productId]);
+    const newStock = rows[0] ? rows[0].stock : null;
+    events.emit('stock_update', { productId, stock: newStock });
+    events.emit('cart_update', { userId, cartItem: reservedItem, action: 'reserve' });
+  } catch (e) { console.warn('Emit stock_update failed', e); }
+  return reservedItem;
 }
 
 async function unreserveCartItem(id, userId) {
-  const item = await getCartItemById(id, userId);
-  if (!item) {
-    return null;
-  }
-  if (!item.reserved) {
-    return item;
-  }
-
   const connection = await pool.getConnection();
+  let productId;
   try {
     await connection.beginTransaction();
+    const [rows] = await connection.query(
+      `SELECT c.id, c.product_id AS productId, c.quantity, c.reserved,
+              c.reservation_order_id AS reservationOrderId
+       FROM cart_items c
+       WHERE c.id = ? AND c.user_id = ?
+       FOR UPDATE`,
+      [id, userId]
+    );
+    const item = rows[0];
+    if (!item) {
+      await connection.rollback();
+      return null;
+    }
+    if (!item.reserved) {
+      await connection.commit();
+      return getCartItemById(id, userId);
+    }
 
-    // Return stock
-    await connection.query(`UPDATE products SET stock = stock + ? WHERE id = ?`, [item.quantity, item.productId]);
-
-    // Mark cart item as not reserved
-    await connection.query(`UPDATE cart_items SET reserved = FALSE, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND user_id = ?`, [id, userId]);
-
-    // Attempt to remove a matching order (the one created when reserving). Remove only one matching order.
-    await connection.query(`DELETE FROM orders WHERE product_id = ? AND user_id = ? LIMIT 1`, [item.productId, userId]);
-
+    productId = item.productId;
+    await connection.query('UPDATE products SET stock = stock + ? WHERE id = ?', [item.quantity, item.productId]);
+    await connection.query(
+      `UPDATE cart_items
+       SET reserved = FALSE, reservation_order_id = NULL, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND user_id = ? AND reserved = TRUE`,
+      [id, userId]
+    );
+    if (item.reservationOrderId) {
+      await connection.query(
+        'DELETE FROM orders WHERE id = ? AND user_id = ?',
+        [item.reservationOrderId, userId]
+      );
+    }
     await connection.commit();
-
-    // Fetch the updated cart item
-    const rows = await getCartItemById(id, userId);
-    if (!rows) {
+    const unreservedItem = await getCartItemById(id, userId);
+    if (!unreservedItem) {
       throw new Error('No se pudo recuperar el artículo después de desaparecer');
     }
 
     try {
-      const [stockRows] = await pool.query(`SELECT stock FROM products WHERE id = ?`, [item.productId]);
+      const [stockRows] = await pool.query('SELECT stock FROM products WHERE id = ?', [productId]);
       const newStock = stockRows[0] ? stockRows[0].stock : null;
-      events.emit('stock_update', { productId: item.productId, stock: newStock });
-      events.emit('cart_update', { userId, cartItem: rows, action: 'unreserve' });
+      events.emit('stock_update', { productId, stock: newStock });
+      events.emit('cart_update', { userId, cartItem: unreservedItem, action: 'unreserve' });
     } catch (e) {
       console.warn('Emit stock_update failed', e);
     }
-
-    return rows;
+    return unreservedItem;
   } catch (error) {
     await connection.rollback();
     throw error;
@@ -515,6 +566,31 @@ async function getStatusSummary() {
   };
 }
 
+async function ensureReservationOrderTracking() {
+  const [columns] = await pool.query(
+    `SELECT COUNT(*) AS columnCount
+     FROM information_schema.columns
+     WHERE table_schema = DATABASE()
+       AND table_name = 'cart_items'
+       AND column_name = 'reservation_order_id'`
+  );
+  const needsBackfill = Number(columns[0].columnCount) === 0;
+  if (needsBackfill) {
+    await pool.query('ALTER TABLE cart_items ADD COLUMN reservation_order_id VARCHAR(64) NULL AFTER reserved');
+    await pool.query(
+      `UPDATE cart_items AS c
+       SET reservation_order_id = (
+         SELECT o.id
+         FROM orders AS o
+         WHERE o.user_id = c.user_id AND o.product_id = c.product_id
+         ORDER BY o.created_at DESC, o.id DESC
+         LIMIT 1
+       )
+       WHERE c.reserved = TRUE AND c.reservation_order_id IS NULL`
+    );
+  }
+}
+
 async function seedDefaults() {
   const [usersRows] = await pool.query(`SELECT COUNT(*) AS count FROM users`);
   if (usersRows[0].count === 0) {
@@ -553,6 +629,7 @@ module.exports = {
   getOrders,
   getSalesByCategory,
   getStatusSummary,
+  ensureReservationOrderTracking,
   seedDefaults,
   getCartItems,
   getCartItemById,
