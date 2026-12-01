@@ -480,6 +480,9 @@ app.post('/api/cart/:id/reserve', authMiddleware, async (req, res) => {
       return res.status(404).json({ error: 'Artículo de carrito no encontrado' });
     }
     const reservedItem = await db.reserveCartItem(id, req.user.sub, req.user.role);
+    if (!reservedItem) {
+      return res.status(404).json({ error: 'Artículo de carrito no encontrado' });
+    }
     let wearableResponse = null;
     try {
       const wearableUrl = process.env.WEARABLE_SERVICE_URL || 'http://localhost:4030';
@@ -603,6 +606,7 @@ app.post('/api/internal/product-added', async (req, res) => {
 
 (async () => {
   try {
+    await db.ensureReservationOrderTracking();
     await db.seedDefaults();
     app.listen(PORT, () => {
       console.log(`Mazapin Users Service running on http://localhost:${PORT}`);
